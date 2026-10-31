@@ -121,7 +121,7 @@ BREADCRUMB_URL_NAMES = {
     "performance-settings-view": "Configuration",
     "user-group-view": "Roles and Permissions",
     "employee-permission-assign": "Roles and Permissions",
-    "payroll-runs": _("Payroll Runs"),
+    "payroll-runs": _("Payroll Batches"),
     "employee-view-update": _("Employees"),
     "components": _("Pay Components"),
     "compensation-templates": _("Pay Structures"),
@@ -137,6 +137,7 @@ BREADCRUMB_URL_NAMES = {
     "configuration": _("Configuration"),
     "standard": "Standard Reports",
     "explorer": "Explorer",
+    "work-status": _("Work Status"),
 }
 
 sidebar_urls = [
@@ -163,7 +164,7 @@ sidebar_urls = [
     "view-payslip",
     "filing-status-view",
     "attendance-view",
-    "work-records",
+    "work-status",
     "request-attendance-view",
     "attendance-overtime-view",
     "monthly-summary",
@@ -320,6 +321,7 @@ remove_urls = [
     "task-view",
     "dashboard",
     "login",
+    "employee-bulk-reset-password-admin",
 ]
 
 user_breadcrumbs = {}

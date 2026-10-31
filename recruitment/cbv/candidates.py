@@ -241,13 +241,6 @@ class ListCandidates(HorillaListView):
 
     row_status_class = "hired-{hired} canceled-{canceled}"
 
-    # row_attrs = """
-    #             {is_employee_converted}
-    #             hx-get='{get_details_candidate}'
-    #             data-toggle="oh-modal-toggle"
-    #             data-target="#genericModal"
-    #             hx-target="#genericModalBody"
-    #             """
     row_attrs = """
                 {is_employee_converted}
                 hx-get="{get_profile_url}?instance_ids={ordered_ids}"
@@ -257,9 +250,6 @@ class ListCandidates(HorillaListView):
                 class="cursor-pointer"
                 """
 
-    # Mirrors CandidateNav.nested_group_by_fields below -- List and Nav
-    # are separate classes/templates (see employee/cbv/employees.py's
-    # EmployeesList/EmployeeNav for the same split).
     nested_group_by_fields = [
         ("recruitment_id", _("Recruitment")),
         ("job_position_id", _("Job Position")),
@@ -1033,5 +1023,6 @@ class RejectReasonFormView(HorillaFormView):
             message = "Candidate reject reason saved"
             messages.success(self.request, _(message))
             form.save()
-            return self.HttpResponse()
+            # Refresh the page so the saved rejection details are shown.
+            return self.HttpResponse(script="window.location.reload();")
         return super().form_valid(form)

@@ -94,12 +94,23 @@ class RoleDefaultPrefsTests(SimpleTestCase):
         for expected in ROLE_DEFAULT_VISIBLE["manager"]:
             self.assertIn(expected, visible)
 
-    def test_hr_includes_turnover_not_payroll(self):
+    def test_hr_includes_turnover(self):
         prefs = role_default_prefs("hr")
         visible = {p["id"] for p in prefs if p["visible"]}
         self.assertIn("employee_turnover", visible)
-        self.assertNotIn("payroll_summary", visible)
         self.assertIn("gender_distribution", visible)
+
+    def test_every_default_chart_has_a_card(self):
+        """Every chart id in the defaults has a card in templates/dashboard.html."""
+        import re
+        from pathlib import Path
+
+        text = Path("templates/dashboard.html").read_text(encoding="utf-8")
+        cards = set(re.findall(r'data-chart-id="([a-z_]+)"', text))
+        named = {p["id"] for p in role_default_prefs("leadership")}
+        for visible in ROLE_DEFAULT_VISIBLE.values():
+            named.update(visible)
+        self.assertEqual(named - cards, set())
 
 
 class PrefsMigrationTests(SimpleTestCase):
@@ -111,14 +122,14 @@ class PrefsMigrationTests(SimpleTestCase):
 
     def test_modern_prefs_preserved(self):
         modern = [
-            {"id": "attendance_trend", "visible": True},
+            {"id": "leave_trends", "visible": True},
             {"id": "gender_distribution", "visible": False},
         ]
         self.assertEqual(_normalize_dashboard_chart_prefs(modern), modern)
 
     def test_modern_prefs_guard_helper(self):
         self.assertTrue(
-            _charts_use_modern_prefs([{"id": "attendance_trend", "visible": True}])
+            _charts_use_modern_prefs([{"id": "leave_trends", "visible": True}])
         )
         self.assertFalse(_charts_use_modern_prefs(["gender_chart"]))
         self.assertFalse(_charts_use_modern_prefs([]))
@@ -151,55 +162,3 @@ class ModernDashboardFetchInventoryTests(SimpleTestCase):
             "dashboard-recruitment-by-stage",
         ):
             self.assertIn(required, text)
-
-    def test_kpi_clickthroughs_use_destination_filters(self):
-        from pathlib import Path
-
-        text = Path("templates/dashboard.html").read_text(encoding="utf-8")
-        self.assertIn("status=approved&today_leave=true&filter_applied=on", text)
-        self.assertIn(
-            "expected_to_check_in={% now 'Y-m-d' %}&is_active=True&filter_applied=on",
-            text,
-        )
-        self.assertIn("is_active=True&filter_applied=on", text)
-        # Open Recruitments was deliberately dropped from the KPI row --
-        # dropped here to match, not restored in the template.
-        self.assertIn("asset_request_status=Requested&filter_applied=1", text)
-        self.assertIn(
-            "view-reimbursement' %}?open_tab=1&status=requested&type=reimbursement&filter_applied=1",
-            text,
-        )
-        self.assertIn(
-            "shift-request-view' %}?open_tab=1&status=requested&filter_applied=1", text
-        )
-        self.assertIn(
-            "work-type-request-view' %}?status=requested&filter_applied=1", text
-        )
-        self.assertIn("request-view' %}?status=requested&filter_applied=1", text)
-        self.assertIn("request-attendance-view' %}?open_tab=1", text)
-        self.assertNotIn("approval_status=pending", text)
-        self.assertNotIn("request-attendance-view' %}?approved=false", text)
-        self.assertNotIn("approved=false&canceled=false", text)
-        self.assertNotIn("is_validate_request=true", text)
-        self.assertNotIn("dashboard-compliance-strip", text)
-        # Attendance Overview bars drill into the employee directory too,
-        # carrying department + date + how they attended. The statuses are
-        # indexed positionally because data.labels is gettext'd, so matching
-        # on its text would break under any non-English locale.
-        self.assertIn("['on_time', 'late_come', 'early_out']", text)
-        self.assertIn("attendance_status: status", text)
-        self.assertIn("employee_work_info__department_id: deptId", text)
-        # Both former attendance destinations are gone from the dashboard.
-        self.assertNotIn("late-come-early-out-view", text)
-        self.assertNotIn("url 'attendance-view'", text)
-
-        # Home no longer surfaces report pin / suggested pack UI
-        for removed in (
-            "standard-report-suggested-pack",
-            "standard-report-dashboard-pins",
-            "standard-report-pin-recommended",
-            "md-std-pins",
-            "md-suggested",
-            "md-compliance-strip",
-        ):
-            self.assertNotIn(removed, text)

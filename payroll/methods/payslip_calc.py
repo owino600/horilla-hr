@@ -14,13 +14,16 @@ from django.apps import apps
 from horilla.methods import get_horilla_model_class
 from payroll.methods.component_engine import (
     EARNED,
+    GROSS_IS_FIXED,
     accumulate,
     component_applies_to,
     eligible_allowances,
     new_context,
+    own_structure_only,
     record,
     structure_components,
 )
+from payroll.methods.contract_periods import forced_contract
 from payroll.methods.deductions import update_compensation_deduction
 from payroll.methods.limits import compute_limit
 from payroll.methods.proration import flat_amount
@@ -304,7 +307,8 @@ def calculate_taxable_gross_pay(*_args, **kwargs):
         # is shared between, whether it comes off basic) is already decided
         # per contract. One place, not two.
         contract = (
-            Contract.objects.filter(
+            forced_contract(kwargs.get("employee"))
+            or Contract.objects.filter(
                 employee_id=kwargs.get("employee"), contract_status="active"
             ).first()
             if kwargs.get("employee")
@@ -396,6 +400,9 @@ def calculate_allowance(**kwargs):
     # same phase, only the seeded period figures. Recording as we go is what
     # makes "50% of DA" work at all.
     computed = []
+    in_structure = set(
+        structure_components(Allowance, employee).values_list("pk", flat=True)
+    )
     for allowance in employee_allowances:
         if allowance.is_fixed:
             amount = flat_amount(allowance, day_dict)
@@ -433,8 +440,11 @@ def calculate_allowance(**kwargs):
             context["_basic_lop"] = cut
 
         record(context, allowance, amount)
-        accumulate(context, amount)
-        computed.append((allowance, amount))
+        # Only where the structure lists its components. A structure that lists none leaves
+        # everything to direct targeting, and then every earning is part of the package.
+        outside = bool(in_structure) and allowance.pk not in in_structure
+        accumulate(context, amount, inside_ctc=not outside)
+        computed.append((allowance, amount, outside))
 
     # Taxable first, then non-taxable — the order the two-list implementation
     # produced and payslip templates render. Existing rows keep it through the
@@ -446,9 +456,13 @@ def calculate_allowance(**kwargs):
             "title": allowance.title,
             "is_taxable": allowance.is_taxable,
             "amount": amount,
+            # Paid on top of a CTC Down package rather than out of it; absent otherwise.
+            **(
+                {"outside_ctc": True} if outside and context.get(GROSS_IS_FIXED) else {}
+            ),
         }
         for taxable in (True, False)
-        for allowance, amount in computed
+        for allowance, amount, outside in computed
         if allowance.is_taxable is taxable
     ]
     return {"allowances": serialized_allowances}
@@ -473,8 +487,12 @@ def calculate_tax_deduction(*_args, **kwargs):
     employee = kwargs["employee"]
     start_date = kwargs["start_date"]
     end_date = kwargs["end_date"]
-    specific_deductions = models.Deduction.objects.filter(
-        specific_employees=employee, is_pretax=False, is_tax=True
+    specific_deductions = own_structure_only(
+        models.Deduction.objects.filter(
+            specific_employees=employee, is_pretax=False, is_tax=True
+        ),
+        models.Deduction,
+        employee,
     )
     active_employee_deduction = models.Deduction.objects.filter(
         include_active_employees=True, is_pretax=False, is_tax=True
@@ -493,6 +511,10 @@ def calculate_tax_deduction(*_args, **kwargs):
         # Templates say how their kind behaves; they are never deducted. See
         # payroll/system_components.py.
         .exclude(is_system=True)
+        # (sequence, pk), as for allowances (component_engine): without it the
+        # order was whatever the database returned for the union, which
+        # changed between runs.
+        .order_by("sequence", "pk")
     )
     deductions_amt = []
     serialized_deductions = []
@@ -555,8 +577,12 @@ def calculate_pre_tax_deduction(*_args, **kwargs):
     start_date = kwargs["start_date"]
     end_date = kwargs["end_date"]
 
-    specific_deductions = models.Deduction.objects.filter(
-        specific_employees=employee, is_pretax=True, is_tax=False
+    specific_deductions = own_structure_only(
+        models.Deduction.objects.filter(
+            specific_employees=employee, is_pretax=True, is_tax=False
+        ),
+        models.Deduction,
+        employee,
     )
     conditional_deduction = models.Deduction.objects.filter(
         is_condition_based=True, is_pretax=True, is_tax=False
@@ -580,6 +606,10 @@ def calculate_pre_tax_deduction(*_args, **kwargs):
         # Templates say how their kind behaves; they are never deducted. See
         # payroll/system_components.py.
         .exclude(is_system=True)
+        # (sequence, pk), as for allowances (component_engine): without it the
+        # order was whatever the database returned for the union, which
+        # changed between runs.
+        .order_by("sequence", "pk")
     )
     # Installment deductions
     installments = deductions.filter(is_installment=True)
@@ -651,8 +681,12 @@ def calculate_post_tax_deduction(*_args, **kwargs):
     total_allowance = kwargs["total_allowance"]
     basic_pay = kwargs["basic_pay"]
     day_dict = kwargs["day_dict"]
-    specific_deductions = models.Deduction.objects.filter(
-        specific_employees=employee, is_pretax=False, is_tax=False
+    specific_deductions = own_structure_only(
+        models.Deduction.objects.filter(
+            specific_employees=employee, is_pretax=False, is_tax=False
+        ),
+        models.Deduction,
+        employee,
     )
     conditional_deduction = models.Deduction.objects.filter(
         is_condition_based=True, is_pretax=False, is_tax=False
@@ -676,6 +710,10 @@ def calculate_post_tax_deduction(*_args, **kwargs):
         # Templates say how their kind behaves; they are never deducted. See
         # payroll/system_components.py.
         .exclude(is_system=True)
+        # (sequence, pk), as for allowances (component_engine): without it the
+        # order was whatever the database returned for the union, which
+        # changed between runs.
+        .order_by("sequence", "pk")
     )
     # Installment deductions
     installments = deductions.filter(is_installment=True)
