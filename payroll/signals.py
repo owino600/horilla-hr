@@ -121,7 +121,8 @@ def create_installments(sender, instance, created, **kwargs):
         # made a loan taxable income and prorated it by calendar days -- so a
         # mid-month joiner received a fraction of the loan they were granted.
         for field, value in policy_fields(
-            LOAN_PAYOUT_KEYS.get(instance.type, "loan_payout")
+            LOAN_PAYOUT_KEYS.get(instance.type, "loan_payout"),
+            employee=instance.employee_id,
         ).items():
             setattr(loan, field, value)
 
@@ -199,3 +200,21 @@ def create_installments(sender, instance, created, **kwargs):
 def forget_remembered_payroll_settings(sender, **kwargs):
     """A currency change shows at once, even later in the same request."""
     PayrollSettings.forget_remembered()
+
+
+@receiver(post_delete, sender=Payslip)
+@receiver(post_save, sender=Payslip)
+def keep_batch_summary_current(sender, instance, created=False, **kwargs):
+    """A batch follows the payslips inside it: edits and deletes change its summary, and it goes with its last payslip."""
+    if kwargs.get("raw") or created or not instance.payroll_batch_id:
+        return
+    from payroll.models.payroll_batch import PayrollBatch
+
+    batch = PayrollBatch._base_manager.filter(pk=instance.payroll_batch_id).first()
+    if batch is None:
+        return
+    if kwargs.get("signal") is post_delete and not batch.payslips.exists():
+        # Its last payslip is gone, so there is nothing left for the batch to describe.
+        batch.delete()
+        return
+    batch.refresh_totals()

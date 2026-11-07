@@ -14,6 +14,7 @@ from payroll.cbv import (
     pay_period,
     payroll_batch,
     payslip_automation,
+    payslip_batch_tabs,
     settings_tabs,
 )
 from payroll.models.models import Contract, Payslip
@@ -267,6 +268,11 @@ urlpatterns = [
         name="payroll-settings-deduction-tab",
     ),
     path(
+        "payroll-settings-always-applied-tab/",
+        settings_tabs.PayrollSettingsAlwaysAppliedTab.as_view(),
+        name="payroll-settings-always-applied-tab",
+    ),
+    path(
         "payroll-settings-auto-payslip-tab/",
         settings_tabs.PayrollSettingsAutoPayslipTab.as_view(),
         name="payroll-settings-auto-payslip-tab",
@@ -404,6 +410,21 @@ urlpatterns = [
     # ------------------------------------------------------------------
     path("payroll-runs/", batch_views.batch_home, name="payroll-batch-home"),
     path(
+        "payslips-and-batches/",
+        payslip_batch_tabs.PayslipsAndBatchesTabView.as_view(),
+        name="payslip-batch-tabs",
+    ),
+    path(
+        "payslip-tab-shell/",
+        payslip_batch_tabs.PayslipTabShell.as_view(),
+        name="payslip-tab-shell",
+    ),
+    path(
+        "payroll-batch-tab-shell/",
+        payslip_batch_tabs.PayrollBatchTabShell.as_view(),
+        name="payroll-batch-tab-shell",
+    ),
+    path(
         "payroll-runs-list/",
         payroll_batch.PayrollBatchList.as_view(),
         name="payroll-batch-list",
@@ -423,6 +444,11 @@ urlpatterns = [
         "payroll-runs/<int:batch_id>/delete/",
         batch_views.batch_delete,
         name="payroll-batch-delete",
+    ),
+    path(
+        "payroll-runs/<int:batch_id>/inputs/",
+        batch_views.batch_inputs,
+        name="payroll-batch-inputs",
     ),
     path(
         "payroll-runs/<int:batch_id>/reopen/",

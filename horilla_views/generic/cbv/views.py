@@ -705,6 +705,7 @@ class HorillaListView(ListView):
 
         instance_ids = request.POST.get("instance_ids", "[]")
         instance_ids = eval_validate(instance_ids)
+        reload_state = self.bulk_reload_state(instance_ids)
         form = DynamicBulkUpdateForm(
             request.POST,
             request.FILES,
@@ -723,7 +724,12 @@ class HorillaListView(ListView):
                 <script id="{script_id}">
                     $("#{script_id}").closest(".oh-modal--show").removeClass("oh-modal--show");
                     $("#{self.selected_instances_key_id}").attr("data-ids", "[]");
-                    $(".reload-record").click()
+                    if (typeof clearSelectionsOnTabSwitch === "function") {{
+                        // Reset the checkboxes and Unselect/Update/Select buttons
+                        // now; the reload below only lands once the lists re-render.
+                        clearSelectionsOnTabSwitch("{self.view_id}");
+                    }}
+                    {self.bulk_reload_script(request, instance_ids, reload_state)}
                     $("#reloadMessagesButton").click()
                 </script>
                 """
@@ -741,6 +747,22 @@ class HorillaListView(ListView):
                 "instance_ids": instance_ids,
             },
         )
+
+    def bulk_reload_state(self, instance_ids):
+        """
+        Snapshot taken before a bulk update is applied, handed to
+        bulk_reload_script afterwards. Override when the script needs to know
+        what the records looked like before they were changed.
+        """
+        return None
+
+    def bulk_reload_script(self, request, instance_ids, reload_state) -> str:
+        """
+        JS run once a bulk update is saved, to refresh what is on screen.
+        Reloads every list on the page by default; override to reload only
+        the lists the update touched when reloading them all is costly.
+        """
+        return '$(".reload-record").click()'
 
     def get_bulk_form(self):
         """
@@ -2159,24 +2181,49 @@ class HorillaFormView(FormView):
                     if len(dynamic_tuple) == 3:
                         additional_data_fields = dynamic_tuple[2]
                     key = self.request.session.session_key + "cbv" + field
-                    field_instance = form.instance._meta.get_field(field)
-                    field_label = (
-                        form.fields[field].label or field_instance.verbose_name
-                    )
-                    view.display_title = _("Create %(label)s") % {"label": field_label}
                     value = form.initial.get(field, [])
-
-                    form_field = forms.ChoiceField
-                    if isinstance(field_instance, models.models.ManyToManyField):
-                        form_field = forms.MultipleChoiceField
-                        if form.instance.pk is not None:
-                            value = list(
-                                getattr(form.instance, field).values_list(
-                                    "id", flat=True
-                                )
+                    try:
+                        # Normal case: `field` is a real field on the
+                        # form's model (FK or M2M).
+                        field_instance = form.instance._meta.get_field(field)
+                        if isinstance(field_instance, models.models.ManyToManyRel):
+                            field_label = form.fields[field].label
+                            is_multi = isinstance(
+                                form.fields[field], forms.ModelMultipleChoiceField
                             )
-                    else:
-                        value = getattr(getattribute(form.instance, field), "pk", value)
+                            if is_multi and form.instance.pk is not None:
+                                value = list(
+                                    getattr(form.instance, field).values_list(
+                                        "id", flat=True
+                                    )
+                                )
+                        else:
+                            field_label = (
+                                form.fields[field].label or field_instance.verbose_name
+                            )
+                            is_multi = isinstance(
+                                field_instance, models.models.ManyToManyField
+                            )
+                            if is_multi and form.instance.pk is not None:
+                                value = list(
+                                    getattr(form.instance, field).values_list(
+                                        "id", flat=True
+                                    )
+                                )
+                            elif not is_multi:
+                                value = getattr(
+                                    getattribute(form.instance, field), "pk", value
+                                )
+                    except FieldDoesNotExist:
+                        field_label = form.fields[field].label
+                        is_multi = isinstance(
+                            form.fields[field], forms.ModelMultipleChoiceField
+                        )
+
+                    view.display_title = _("Create %(label)s") % {"label": field_label}
+                    form_field = (
+                        forms.MultipleChoiceField if is_multi else forms.ChoiceField
+                    )
                     CACHE.set(
                         key,
                         {

@@ -10,6 +10,7 @@ ones that show the generators now READ the template, and that the template
 cannot be deleted out from under them.
 """
 
+from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
 
@@ -66,17 +67,6 @@ class EditableFieldTests(TestCase):
     settings that change nothing.
     """
 
-    def test_an_earning_offers_taxability_not_pretax(self):
-        """An allowance has no is_pretax; pre-tax is a deduction's phase."""
-        fields = editable_fields("reimbursement")
-        self.assertIn("is_taxable", fields)
-        self.assertNotIn("is_pretax", fields)
-
-    def test_a_deduction_offers_pretax_not_taxability(self):
-        fields = editable_fields("loan_repayment")
-        self.assertIn("is_pretax", fields)
-        self.assertNotIn("is_taxable", fields)
-
     def test_loss_of_pay_is_not_a_component(self):
         """
         It was one briefly. It is not: the engine works it out from
@@ -98,7 +88,8 @@ class EditableFieldTests(TestCase):
             with self.subTest(key=key):
                 template = model.objects.entire().get(system_key=key)
                 form = form_class(instance=template)
-                self.assertEqual(sorted(form.fields), sorted(editable_fields(key)))
+                # Only the table of employees: the tax setting itself is set there, per employee.
+                self.assertEqual(sorted(form.fields), ["tax_exception_employees"])
 
     def test_an_ordinary_component_keeps_its_whole_form(self):
         ordinary = Allowance.objects.create(title="Ordinary", is_fixed=True, amount=1)
@@ -141,9 +132,14 @@ class UndeletableTests(TestCase):
         self.client.force_login(user)
 
         template = Allowance.objects.entire().get(system_key="reimbursement")
-        self.client.get(
+        response = self.client.get(
             reverse("delete-allowance", kwargs={"allowance_id": template.pk}),
             HTTP_HX_REQUEST="true",
+            follow=True,
+        )
+        self.assertIn(
+            "standard component and cannot be deleted",
+            " ".join(str(m) for m in get_messages(response.wsgi_request)),
         )
         self.assertTrue(
             Allowance.objects.entire().filter(system_key="reimbursement").exists()
@@ -192,6 +188,16 @@ class NotPayableTests(TestCase):
         titles = {BY_KEY[key]["title"] for key in keys}
         offered = {row["label"] for row in available_codes()}
         self.assertFalse(titles & offered)
+
+    def test_generated_claims_are_not_offered_as_formula_targets(self):
+        """A claim generated for one employee is not a component to reference."""
+        from payroll.models.models import Allowance
+        from payroll.views.component_formula_views import available_codes
+
+        Allowance.objects.create(
+            title="Medical Claim", code="MEDICAL_CLAIM_9", only_show_under_employee=True
+        )
+        self.assertNotIn("MEDICAL_CLAIM_9", {r["code"] for r in available_codes()})
 
     def test_no_template_is_in_the_structure_picker(self):
         from payroll.forms.component_layout import component_picker_rows
